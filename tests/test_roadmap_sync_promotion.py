@@ -298,15 +298,13 @@ def test_a_deleted_fork_does_not_break_the_promotion_read(monkeypatch):
     class Pulls:
         call_list = None
 
-        def get(self, path):
-            assert "pulls?state=open&base=main" in path
-            return [
-                {"number": 7, "head": {"repo": None, "ref": "integration"}},
-                {"number": 9, "head": {"repo": {"full_name": "GenAI-Security-Project/agent-control-standard"},
-                                       "ref": "promote/full-abc"}},
-            ]
-
         def paginate(self, path):
+            if "pulls?state=open&base=main" in path:
+                return [
+                    {"number": 7, "head": {"repo": None, "ref": "integration"}},
+                    {"number": 9, "head": {"repo": {"full_name": "GenAI-Security-Project/agent-control-standard"},
+                                           "ref": "promote/full-abc"}},
+                ]
             return []
 
     monkeypatch.setattr(roadmap_sync.fetch_roadmap, "fetch", lambda *a: {"status": "ok", "milestones": []})
@@ -331,13 +329,12 @@ def test_an_open_replacement_outranks_the_original_promotion(monkeypatch):
     class Pulls:
         call_list = None
 
-        def get(self, path):
-            return [
-                {"number": 9, "head": {"repo": repo, "ref": "integration"}},
-                {"number": 12, "head": {"repo": repo, "ref": "promote/full-abc"}},
-            ]
-
         def paginate(self, path):
+            if "pulls?state=open&base=main" in path:
+                return [
+                    {"number": 9, "head": {"repo": repo, "ref": "integration"}},
+                    {"number": 12, "head": {"repo": repo, "ref": "promote/full-abc"}},
+                ]
             return []
 
     monkeypatch.setattr(roadmap_sync.fetch_roadmap, "fetch", lambda *a: {"status": "ok", "milestones": []})
@@ -360,11 +357,11 @@ def _promotion_snapshot(monkeypatch, heads):
     class Pulls:
         call_list = None
 
-        def get(self, path):
-            return [{"number": number, "head": {"repo": repo, "ref": ref}} for number, ref in heads]
-
         def paginate(self, path):
+            if "pulls?state=open&base=main" in path:
+                return [{"number": number, "head": {"repo": repo, "ref": ref}} for number, ref in heads]
             return []
+
 
     monkeypatch.setattr(roadmap_sync.fetch_roadmap, "fetch", lambda *a: {"status": "ok", "milestones": []})
     monkeypatch.setattr(roadmap_sync.fetch_roadmap, "attach_facts", lambda fetched, *a: fetched)
@@ -389,3 +386,38 @@ def test_the_current_replacement_outranks_a_stale_one(monkeypatch):
         monkeypatch, [(12, "promote/full-ffffffffffff"), (14, "promote/full-0123456789ab"), (9, "integration")]
     )
     assert snapshot == ["2026-09-28", 2, 14, True]
+
+
+def test_promotion_read_paginates_past_first_hundred_open_pulls(monkeypatch):
+    """GitHub returns at most 100 pull requests per page, so a promotion PR beyond the
+    first 100 open PRs into main is missed unless _snapshot paginates."""
+    import roadmap_sync
+
+    repo = {"full_name": "GenAI-Security-Project/agent-control-standard"}
+    other_repo = {"full_name": "someone/agent-control-standard"}
+    pulls = [
+        {"number": n, "head": {"repo": other_repo, "ref": f"feature-{n}"}}
+        for n in range(1, 105)
+    ]
+    pulls.append({"number": 105, "head": {"repo": repo, "ref": "integration"}})
+
+    class Pulls:
+        call_list = None
+
+        def get(self, path):
+            assert "pulls?state=open&base=main" in path
+            return pulls[:100]
+
+        def paginate(self, path):
+            if "pulls?state=open&base=main" in path:
+                return pulls
+            return []
+
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "fetch", lambda *a: {"status": "ok", "milestones": []})
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "attach_facts", lambda fetched, *a: fetched)
+    monkeypatch.setattr(roadmap_sync, "promotion_pending", lambda git: ["2026-09-28", 2])
+    monkeypatch.setattr(roadmap_sync, "full_branch_for_tip", lambda git: "promote/full-abc")
+    monkeypatch.setattr(roadmap_sync, "bypasses", lambda gh, git, today: [])
+    monkeypatch.setattr(roadmap_sync, "site_monitor_failure", lambda gh: [])
+    snapshot = roadmap_sync._snapshot(Pulls(), None, roadmap_sync.date(2026, 11, 1), [])
+    assert snapshot["promotion"] == ["2026-09-28", 2, 105, False]

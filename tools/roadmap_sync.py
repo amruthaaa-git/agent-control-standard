@@ -667,7 +667,7 @@ def _snapshot(gh: GitHub, git, today: date, failed: list[str]) -> dict:
         if pending is not None:
             # A full promotion comes from integration itself or from a promote/full-*
             # branch that tools/promote_pr.py --full builds when the plain merge conflicts.
-            pulls = gh.get(f"{base}/pulls?state=open&base=main&per_page=100")
+            pulls = gh.paginate(f"{base}/pulls?state=open&base=main&per_page=100")
             # --full names its branch after the integration tip it copied, so only the
             # replacement built from today's tip can promote what is pending. One built from an
             # older tip is stale, and naming it would drop the --full advice the lead still needs.
